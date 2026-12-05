@@ -1,7 +1,7 @@
 """Validated request models for the supported Responses API subset."""
 
 from collections.abc import Mapping
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, Literal, Self, TypeAlias
 
 from pydantic import (
     BaseModel,
@@ -10,6 +10,8 @@ from pydantic import (
     Field,
     JsonValue,
     Tag,
+    ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -39,11 +41,26 @@ class ResponseInputFile(_ResponsesRequestModel):
 
     type: Literal["input_file"]
     file_id: str | None = None
-    file_data: str | None = None
+    # Declared before ``file_data`` so its validator can see the name.
     filename: str | None = None
+    file_data: str | None = None
+
+    @field_validator("file_data")
+    @classmethod
+    def _inline_source(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Keep an inline file self-describing and unambiguous."""
+        if value is None:
+            return value
+        if info.data.get("file_id") is not None:
+            msg = "Provide exactly one of file_id or file_data."
+            raise ValueError(msg)
+        if not info.data.get("filename"):
+            msg = "filename is required with file_data."
+            raise ValueError(msg)
+        return value
 
     @model_validator(mode="after")
-    def _require_file_id_or_file_data(self) -> "ResponseInputFile":
+    def _one_source(self) -> "ResponseInputFile":
         """Reject a file input that selects no file content."""
         if self.file_id is None and self.file_data is None:
             msg = "file_id or file_data is required"
@@ -51,8 +68,24 @@ class ResponseInputFile(_ResponsesRequestModel):
         return self
 
 
+class ResponseInputImage(_ResponsesRequestModel):
+    """One image, stored in the configured OpenAI Files service or given by URL."""
+
+    type: Literal["input_image"]
+    detail: Literal["low", "high", "auto", "original"] = "auto"
+    file_id: Annotated[str, Field(min_length=1)] | None = None
+    image_url: Annotated[str, Field(min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Self:
+        if (self.file_id is None) == (self.image_url is None):
+            msg = "Provide exactly one of file_id or image_url."
+            raise ValueError(msg)
+        return self
+
+
 ResponseInputContentPart: TypeAlias = Annotated[
-    ResponseInputText | ResponseInputFile,
+    ResponseInputText | ResponseInputFile | ResponseInputImage,
     Field(discriminator="type"),
 ]
 ResponseInputContent: TypeAlias = (
@@ -201,36 +234,20 @@ class ResponseWebSearchCallInput(_ResponsesRequestModel):
 
 def _response_input_item_type(value: object) -> str | None:
     """Discriminate input and output messages that share ``type='message'``."""
-    if isinstance(value, ResponseOutputMessageInput):
-        item_type = "output_message"
-    elif isinstance(value, ResponseInputMessage):
-        item_type = "input_message"
-    elif isinstance(
-        value,
-        (
-            ResponseFunctionCallInput,
-            ResponseFunctionCallOutputInput,
-            ResponseCustomToolCallInput,
-            ResponseCustomToolCallOutputInput,
-            ResponseWebSearchCallInput,
-        ),
-    ):
-        item_type = value.type
-    elif isinstance(value, Mapping):
-        discriminator = value.get("type")
-        if discriminator == "message":
-            item_type = (
-                "output_message"
-                if "id" in value or "status" in value
-                else "input_message"
-            )
-        elif discriminator is None and "role" in value:
-            item_type = "input_message"
-        else:
-            item_type = discriminator if isinstance(discriminator, str) else None
+    if isinstance(value, Mapping):
+        item_type = value.get("type")
+        if item_type == "message" and ("id" in value or "status" in value):
+            return "output_message"
+        if item_type is None and "role" in value:
+            return "input_message"
     else:
-        item_type = None
-    return item_type
+        # Pydantic calls the same discriminator on parsed models for serialization.
+        if isinstance(value, ResponseOutputMessageInput):
+            return "output_message"
+        item_type = getattr(value, "type", None)
+    if item_type == "message":
+        return "input_message"
+    return item_type if isinstance(item_type, str) else None
 
 
 ResponseInputItem: TypeAlias = Annotated[

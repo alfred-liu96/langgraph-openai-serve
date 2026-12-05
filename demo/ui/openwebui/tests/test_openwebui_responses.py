@@ -33,6 +33,7 @@ from openai.types.responses import (
     ResponseOutputText,
 )
 from openai.types.responses.parsed_response import ParsedResponseFunctionToolCall
+from openai.types.responses.response import IncompleteDetails
 from openai.types.responses.response_output_text import AnnotationURLCitation
 
 from lgos_openwebui.bundle import bundle_function
@@ -335,16 +336,17 @@ async def collect(
 
 
 class FakeResponseStream:
-    def __init__(self, events: Sequence[object], completed: Response) -> None:
+    def __init__(
+        self, events: Sequence[object], completed: Response | None = None
+    ) -> None:
         self.events = events
         self.completed = completed
 
     async def __aiter__(self) -> AsyncIterator[object]:
         for event in self.events:
             yield event
-
-    async def get_final_response(self) -> Response:
-        return self.completed
+        if self.completed is not None:
+            yield SimpleNamespace(type="response.completed", response=self.completed)
 
 
 class FakeClient:
@@ -371,10 +373,9 @@ def install_client(monkeypatch: pytest.MonkeyPatch, **responses: object) -> Fake
 
 
 class FakeOpenWebUI:
-    """Open WebUI's file routes, called in-process through ``__request__.app``."""
+    """Open WebUI's file upload, called in-process through ``__request__.app``."""
 
-    def __init__(self, content_type: str = "application/octet-stream") -> None:
-        self.content_type = content_type
+    def __init__(self) -> None:
         self.requests: list[tuple[str, str, str, str]] = []
         self.bodies: list[bytes] = []
 
@@ -400,18 +401,14 @@ class FakeOpenWebUI:
             )
         )
         self.bodies.append(body)
-        if scope["method"] == "GET":
-            content_type, payload = self.content_type, b"attachment-bytes"
-        else:
-            content_type, payload = "application/json", b'{"id":"stored-file"}'
         await send(
             {
                 "type": "http.response.start",
                 "status": 200,
-                "headers": [(b"content-type", content_type.encode())],
+                "headers": [(b"content-type", b"application/json")],
             }
         )
-        await send({"type": "http.response.body", "body": payload})
+        await send({"type": "http.response.body", "body": b'{"id":"stored-file"}'})
 
 
 @pytest.fixture
@@ -1428,17 +1425,33 @@ async def test_refusal_is_visible_in_both_response_modes(
     ) == "Cannot answer this request."
 
 
-async def test_failed_stream_closes_running_status_and_does_not_execute_tools(
-    monkeypatch,
+@pytest.mark.parametrize(
+    ("ending", "final", "detail"),
+    [
+        (
+            # A truncated stream ends with response.incomplete alone.
+            "response.incomplete",
+            response(function_call("display_file", {})).model_copy(
+                update={
+                    "status": "incomplete",
+                    "incomplete_details": IncompleteDetails(reason="max_output_tokens"),
+                }
+            ),
+            "max_output_tokens",
+        ),
+        (
+            "response.completed",
+            response(
+                function_call("lgos_interrupt", {"question": "Q?", "choices": ["one"]})
+            ),
+            "Open WebUI interrupts require",
+        ),
+    ],
+    ids=["truncated", "unshowable-interrupt"],
+)
+async def test_failed_turn_stops_its_status_and_does_not_execute_tools(
+    monkeypatch, ending: str, final: Response, detail: str
 ):
-    from openai.types.responses.response import IncompleteDetails
-
-    completed = response(function_call("display_file", {})).model_copy(
-        update={
-            "status": "incomplete",
-            "incomplete_details": IncompleteDetails(reason="max_output_tokens"),
-        }
-    )
     events = [
         SimpleNamespace(
             type="response.output_item.added",
@@ -1448,16 +1461,12 @@ async def test_failed_stream_closes_running_status_and_does_not_execute_tools(
         SimpleNamespace(
             type="response.output_text.done", output_index=0, text="Making chart"
         ),
-        SimpleNamespace(type="response.incomplete", response=completed),
+        SimpleNamespace(type=ending, response=final),
     ]
 
     @asynccontextmanager
     async def scripted_stream(**_):
-        stream = FakeResponseStream(events, completed)
-        stream.get_final_response = AsyncMock(
-            side_effect=RuntimeError("No completed response")
-        )
-        yield stream
+        yield FakeResponseStream(events)
 
     install_client(monkeypatch, stream=scripted_stream)
     display = AsyncMock()
@@ -1466,7 +1475,7 @@ async def test_failed_stream_closes_running_status_and_does_not_execute_tools(
     chunks = await collect(
         configured_pipe().pipe(body(stream=True), __event_emitter__=emit)
     )
-    assert "max_output_tokens" in chunks[0]["error"]["detail"]
+    assert detail in chunks[0]["error"]["detail"]
     assert [call.args[0]["data"] for call in emit.await_args_list] == [
         {"description": "Making chart", "done": False},
         {"description": "Stopped: Making chart", "done": True},
@@ -1661,12 +1670,24 @@ async def test_display_file_continuation_preserves_input_and_all_final_text(
         {
             "role": "user",
             "content": [
+                {"type": "text", "text": "Plot revenue"},
+                {
+                    "type": "file",
+                    "file": {"file_id": "file-data", "filename": "revenue.xlsx"},
+                },
+            ],
+        },
+    ]
+    transcript = [
+        {"role": "system", "content": "Use the uploaded data."},
+        {
+            "role": "user",
+            "content": [
                 {"type": "input_text", "text": "Plot revenue"},
                 {"type": "input_file", "file_id": "file-data"},
             ],
         },
     ]
-    transcript = deepcopy(request_body["messages"])
     if resume_interrupt:
         paused = interrupt_call()
         request_body["messages"].extend(
@@ -1857,57 +1878,41 @@ def test_plotly_labels_cannot_inject_html_into_the_embed() -> None:
     assert html.count("<script") == 2
 
 
-@pytest.mark.parametrize(
-    ("filename", "content_type"),
-    [("report.pdf", "application/pdf"), ("chart.png", "image/png")],
-)
-@pytest.mark.parametrize(
-    ("gateway_type", "provider"),
-    [("litellm", "litellm_proxy"), ("bifrost", "lgos-files")],
-)
-async def test_current_attachment_is_read_from_openwebui_into_an_input_file(
+async def test_attachments_reach_the_graph_by_their_files_api_ids(
     monkeypatch: pytest.MonkeyPatch,
-    filename: str,
-    content_type: str,
-    gateway_type: str,
-    provider: str,
 ) -> None:
-    upload = AsyncMock(return_value=SimpleNamespace(id="file-uploaded"))
-    create = AsyncMock(return_value=final_response("Summarized."))
-    client = install_client(monkeypatch, create=create)
-    client.files = SimpleNamespace(create=upload)
-    monkeypatch.setattr(generic_files, "_client", lambda **_: client)
-    openwebui = FakeOpenWebUI(content_type)
-    attachment = {
-        "id": "owui-file",
-        "type": "file",
-        "name": filename,
-        "content_type": content_type,
-    }
+    create = AsyncMock(return_value=final_response("Compared."))
+    install_client(monkeypatch, create=create)
 
-    result = await configured_pipe(OPENAI_GATEWAY_TYPE=gateway_type).pipe(
-        {**body(stream=False), "messages": [{"role": "user", "content": "Read it."}]},
-        __metadata__={"user_message": {"files": [attachment]}},
-        __request__=openwebui.request(),
-    )
+    def attached(text: str, part: dict[str, object]) -> dict[str, object]:
+        return {"role": "user", "content": [{"type": "text", "text": text}, part]}
 
-    assert result == "Summarized."
-    assert openwebui.requests == [
-        ("GET", "/api/v1/files/owui-file/content", "", "Bearer browser-session")
-    ]
-    upload.assert_awaited_once_with(
-        file=(filename, b"attachment-bytes", content_type),
-        purpose="user_data",
-        extra_query={"provider": provider},
-    )
-    assert create.await_args.kwargs["input"] == [
+    document = {"type": "file", "file": {"file_id": "file-report", "filename": "a.pdf"}}
+    image = {"type": "input_image", "file_id": "file-chart", "detail": "high"}
+    result = await configured_pipe().pipe(
         {
-            "role": "user",
-            "content": [
-                {"type": "input_text", "text": "Read it."},
-                {"type": "input_file", "file_id": "file-uploaded"},
+            **body(stream=False),
+            "messages": [
+                attached("Read this", document),
+                {"role": "assistant", "content": "Read."},
+                attached("And compare", image),
             ],
-        }
+        },
+        # No __request__: the Pipe reads nothing from Open WebUI's file storage.
+    )
+
+    assert result == "Compared."
+    # Every turn's attachments, as Open WebUI sends them with their Files API IDs.
+    assert [item["content"] for item in create.await_args.kwargs["input"]] == [
+        [
+            {"type": "input_text", "text": "Read this"},
+            {"type": "input_file", "file_id": "file-report"},
+        ],
+        "Read.",
+        [
+            {"type": "input_text", "text": "And compare"},
+            {"type": "input_image", "file_id": "file-chart", "detail": "high"},
+        ],
     ]
 
 
@@ -1943,7 +1948,7 @@ async def test_current_attachment_is_read_from_openwebui_into_an_input_file(
     ],
     ids=["bearer", "system-oauth", "unset-auth-type", "url-typed-alike"],
 )
-async def test_responses_and_files_send_what_open_webuis_gateway_connection_sends(
+async def test_responses_send_what_open_webuis_gateway_connection_sends(
     monkeypatch: pytest.MonkeyPatch,
     openwebui_connection: Callable[..., None],
     auth_type: str | None,
@@ -1952,28 +1957,22 @@ async def test_responses_and_files_send_what_open_webuis_gateway_connection_send
     credential: str,
 ) -> None:
     api_keys = []
-    upload = AsyncMock(return_value=SimpleNamespace(id="file-uploaded"))
     create = AsyncMock(return_value=final_response("Summarized."))
 
     def client(*, api_key: str, **_: object) -> FakeClient:
         api_keys.append(api_key)
-        return FakeClient(files=SimpleNamespace(create=upload), create=create)
+        return FakeClient(create=create)
 
     monkeypatch.setattr(generic_pipe, "_client", client)
-    monkeypatch.setattr(generic_files, "_client", client)
     openwebui_connection(auth_type, url)
-    attachment = {"id": "owui-file", "type": "file", "name": "report.pdf"}
 
     result = await configured_pipe(OPENAI_GATEWAY_BASE_URL=gateway_url).pipe(
         body(stream=False),
-        __metadata__={"user_message": {"files": [attachment]}},
-        __request__=FakeOpenWebUI().request(),
         __oauth_token__={"access_token": "user-access-token"},
     )
 
     assert result == "Summarized."
-    # One client uploads the attachment, the other runs the response.
-    assert api_keys == [credential, credential]
+    assert api_keys == [credential]
 
 
 @pytest.mark.parametrize(
@@ -2320,6 +2319,8 @@ async def test_non_streaming_answer_allows_optional_phase(monkeypatch, phase):
 
 
 def test_transcript_preserves_assistant_phase_and_uses_native_file_parts():
+    # Open WebUI sends documents as Chat file parts with their Files API IDs,
+    # and images it could not upload inline, in either of its image parts.
     messages = [
         {"role": "system", "content": "Be brief."},
         {"role": "assistant", "content": "Working", "phase": "commentary"},
@@ -2328,7 +2329,26 @@ def test_transcript_preserves_assistant_phase_and_uses_native_file_parts():
             "role": "user",
             "content": [
                 {"type": "text", "text": "Read this"},
-                {"type": "input_file", "file_id": "file-123"},
+                {
+                    "type": "file",
+                    "file": {"file_id": "file-123", "filename": "report.pdf"},
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/gif;base64,R0lGOD"},
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "data:image/png;base64,iVBOR",
+                        "detail": "low",
+                    },
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/webp;base64,UklGR",
+                    "detail": "original",
+                },
             ],
         },
     ]
@@ -2342,6 +2362,21 @@ def test_transcript_preserves_assistant_phase_and_uses_native_file_parts():
             "content": [
                 {"type": "input_text", "text": "Read this"},
                 {"type": "input_file", "file_id": "file-123"},
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/gif;base64,R0lGOD",
+                    "detail": "auto",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/png;base64,iVBOR",
+                    "detail": "low",
+                },
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/webp;base64,UklGR",
+                    "detail": "original",
+                },
             ],
         },
     ]

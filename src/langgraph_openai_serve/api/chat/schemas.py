@@ -8,6 +8,8 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    ValidationInfo,
+    field_validator,
     model_validator,
 )
 
@@ -60,11 +62,26 @@ class ChatCompletionFileReference(_ChatRequestModel):
     """One uploaded file, referenced by its Files API ID or inlined as base64."""
 
     file_id: str | None = None
-    file_data: str | None = None
+    # Declared before ``file_data`` so its validator can see the name.
     filename: str | None = None
+    file_data: str | None = None
+
+    @field_validator("file_data")
+    @classmethod
+    def _inline_source(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Keep an inline file self-describing and unambiguous."""
+        if value is None:
+            return value
+        if info.data.get("file_id") is not None:
+            msg = "Provide exactly one of file_id or file_data."
+            raise ValueError(msg)
+        if not info.data.get("filename"):
+            msg = "filename is required with file_data."
+            raise ValueError(msg)
+        return value
 
     @model_validator(mode="after")
-    def _require_file_id_or_file_data(self) -> "ChatCompletionFileReference":
+    def _one_source(self) -> "ChatCompletionFileReference":
         """Reject a file reference that selects no file content."""
         if self.file_id is None and self.file_data is None:
             msg = "file.file_id or file.file_data is required"
@@ -79,8 +96,24 @@ class ChatCompletionFileContentPart(_ChatRequestModel):
     file: ChatCompletionFileReference
 
 
+class ChatCompletionImageURL(_ChatRequestModel):
+    """An image's URL, which may be a base64 data URL."""
+
+    url: Annotated[str, Field(min_length=1)]
+    detail: Literal["auto", "low", "high", "original"] = "auto"
+
+
+class ChatCompletionImageContentPart(_ChatRequestModel):
+    """One native Chat Completions image content part."""
+
+    type: Literal["image_url"]
+    image_url: ChatCompletionImageURL
+
+
 ChatCompletionContentPart: TypeAlias = Annotated[
-    ChatCompletionTextContentPart | ChatCompletionFileContentPart,
+    ChatCompletionTextContentPart
+    | ChatCompletionFileContentPart
+    | ChatCompletionImageContentPart,
     Field(discriminator="type"),
 ]
 ChatCompletionMessageContent: TypeAlias = list[ChatCompletionContentPart] | str
