@@ -188,9 +188,10 @@ class ResponsesEventBuilder:
             if text:
                 item.text_parts.append(text)
                 yield self._text_delta(item, text)
-        elif not item.text.endswith(text):
+        elif not text or not item.text.endswith(text):
             # Agent loops stream every model turn's text into one item, while
-            # the final message holds only the last turn's text.
+            # the final message holds only the last turn's text. An empty final
+            # text is no suffix, so it still fails closed.
             msg = "Streamed assistant text did not match the final assistant message."
             raise GraphError(msg)
 

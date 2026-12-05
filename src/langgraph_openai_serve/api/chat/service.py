@@ -116,9 +116,10 @@ def _final_chunks(
     if streamed_text is None:
         if message_text:
             yield response_builder.text(message_text)
-    elif not streamed_text.endswith(message_text):
+    elif not message_text or not streamed_text.endswith(message_text):
         # Agent loops stream every model turn's text, while the final message
-        # holds only the last turn's; that turn is the streamed suffix.
+        # holds only the last turn's; that turn is the streamed suffix. An empty
+        # final text is no suffix, so it still fails closed.
         msg = "Streamed assistant text did not match the final assistant message."
         raise GraphError(msg)
     calls = encode_function_calls(message)

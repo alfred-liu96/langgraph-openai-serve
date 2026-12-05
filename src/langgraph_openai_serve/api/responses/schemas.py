@@ -40,7 +40,7 @@ class ResponseInputFile(_ResponsesRequestModel):
     """One file, referenced by its Files ID or inlined as base64 ``file_data``."""
 
     type: Literal["input_file"]
-    file_id: str | None = None
+    file_id: Annotated[str, Field(min_length=1)] | None = None
     # Declared before ``file_data`` so its validator can see the name.
     filename: str | None = None
     file_data: str | None = None
