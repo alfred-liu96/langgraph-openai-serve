@@ -5,6 +5,11 @@ from typing import Final
 MODEL_EXTENSION_KEY: Final = "lgos"
 """The OpenAI model field that carries a graph's LGOS metadata."""
 
+MODEL_OBJECT_FIELDS: Final = frozenset(
+    {"id", "object", "created", "owned_by", MODEL_EXTENSION_KEY}
+)
+"""The fields of an OpenAI model object, which a graph cannot advertise over."""
+
 STATUS_EVENT_TYPE: Final = "lgos.status"
 """The ``type`` of a custom stream event that reports graph progress."""
 
@@ -25,6 +30,7 @@ __all__ = [
     "INTERRUPT_TOOL_NAME",
     "JSON_SCHEMA_DIALECT",
     "MODEL_EXTENSION_KEY",
+    "MODEL_OBJECT_FIELDS",
     "SETTINGS_METADATA_KEY",
     "STATUS_EVENT_TYPE",
 ]

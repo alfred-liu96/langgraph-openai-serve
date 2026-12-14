@@ -1,6 +1,7 @@
 """Functions for building OpenAI model information."""
 
 from itertools import starmap
+from typing import Any
 
 from langgraph_openai_serve.api.models.schemas import (
     LangGraphModelExtension,
@@ -9,6 +10,7 @@ from langgraph_openai_serve.api.models.schemas import (
     ModelList,
 )
 from langgraph_openai_serve.graph.graph_registry import GraphConfig, GraphRegistry
+from langgraph_openai_serve.protocol import MODEL_OBJECT_FIELDS
 
 MODEL_CREATED = 1743771509
 MODEL_OWNER = "langgraph-openai-serve"
@@ -42,6 +44,16 @@ def _model(
     graph_config: GraphConfig,
     client_settings: ModelClientSettings | None = None,
 ) -> Model:
+    # A graph's attributes are advertised beside the declared model fields, so a
+    # key that names the model object itself is never published. GraphConfig
+    # rejects those keys at registration; this covers a mapping edited afterwards.
+    # Undeclared fields reach the constructor as keywords, so this one boundary
+    # cannot be typed.
+    attributes: dict[str, Any] = {
+        key: value
+        for key, value in graph_config.attributes.items()
+        if key not in MODEL_OBJECT_FIELDS
+    }
     return Model(
         id=name,
         created=MODEL_CREATED,
@@ -51,7 +63,7 @@ def _model(
             features=sorted(graph_config.features),
             server_tools=sorted(graph_config.server_tools),
             client_tools=sorted(graph_config.client_tools),
-            attributes=dict(graph_config.attributes) or None,
             client_settings=client_settings,
         ),
+        **attributes,
     )

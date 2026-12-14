@@ -1,12 +1,13 @@
 # Model Attributes
 
-A registered graph can advertise free-form attributes next to its description,
-features, and tools. Clients read them to decide which model fits a request, for
-example its input budget or a cost hint.
+A registered graph can advertise free-form attributes as top-level fields of its
+model object, next to `id`, `created`, and the `lgos` extension. Clients read
+them to decide which model fits a request, for example its input budget or a
+cost hint.
 
 ```mermaid
 flowchart LR
-    A[GraphConfig.attributes] --> B[lgos.attributes]
+    A[GraphConfig.attributes] --> B[Top-level model fields]
     B --> C[GET /v1/models]
     B --> D[GET /v1/models/{model}]
 ```
@@ -14,7 +15,8 @@ flowchart LR
 ## Advertise Attributes
 
 Pass a JSON object as `GraphConfig.attributes`. Values must be JSON, so nested
-objects and arrays are allowed, and keys are yours to choose.
+objects and arrays are allowed, and keys are yours to choose apart from the
+model's own fields and the names the `lgos` extension already uses.
 
 ```python
 from langgraph_openai_serve import GraphConfig
@@ -22,11 +24,11 @@ from langgraph_openai_serve import GraphConfig
 graph_config = GraphConfig(
     graph=build_graph,
     description="Answer questions over the support handbook.",
-    attributes={"max_len": 8192, "cost_per_1k": 0.002, "tags": ["rag"]},
+    attributes={"model_type": "vlm", "max_model_len": 1048576, "tags": ["rag"]},
 )
 ```
 
-Both model routes publish it under the `lgos` extension:
+Both model routes publish each attribute as a sibling of the standard fields:
 
 ```json
 {
@@ -38,37 +40,72 @@ Both model routes publish it under the `lgos` extension:
     "description": "Answer questions over the support handbook.",
     "features": [],
     "server_tools": [],
-    "client_tools": [],
-    "attributes": {"max_len": 8192, "cost_per_1k": 0.002, "tags": ["rag"]}
-  }
+    "client_tools": []
+  },
+  "model_type": "vlm",
+  "max_model_len": 1048576,
+  "tags": ["rag"]
 }
 ```
 
 !!! note
-    `attributes` is omitted entirely when a graph registers none, so an existing
-    model's payload does not change. LGOS validates that the values are JSON and
-    advertises them as given; it attaches no meaning to any key.
+    A graph that registers no attributes publishes none, so an existing model's
+    payload does not change. LGOS validates that the values are JSON and attaches
+    no meaning to any key; each value is advertised exactly as registered.
 
-!!! warning "Fork extension"
-    `lgos.attributes` is added by this fork and is not part of the upstream
-    extension, whose documented fields stop at `description`, `features`,
-    `server_tools`, and `client_tools`. Upstream treats added extension fields
-    as backward-compatible, so a client that does not know this field can ignore
-    it, and a client that does rely on it should read its absence as "no
-    attributes" rather than as a broken endpoint.
+!!! warning "Reserved keys"
+    `id`, `object`, `created`, `owned_by`, and `lgos` are the model object's own
+    fields, so registration fails when an attribute uses one of them. The
+    alternative, letting an attribute overwrite them, would change what
+    identifies the model instead of describing it. Publication also drops those
+    keys, so a mapping edited after registration still cannot rename the model.
 
-!!! note "Why not `metadata`"
-    Upstream calls the whole `lgos` extension "model metadata", and OpenAI
-    already uses `metadata` for the request-level key-value bag. A field named
-    `metadata` inside the `lgos` extension would collide with both, so this fork
-    uses `attributes`. Keep the name: it is what keeps this addition mergeable
-    with upstream.
+!!! warning "Do not mirror the `lgos` extension"
+    `description`, `features`, `server_tools`, `client_tools`, and
+    `client_settings` are not reserved, so an attribute may use them, but the
+    result is two values for one concept: a top-level `description` beside
+    `lgos.description`, and a client that reads the top-level one gets the
+    attribute. LGOS does not arbitrate between them. Advertise what the
+    extension does not already describe, such as `model_type` or
+    `max_model_len`.
+
+!!! note "Why `GraphConfig` names it `attributes`"
+    OpenAI already uses `metadata` for the request-level key-value bag, and
+    upstream calls the whole `lgos` extension "model metadata", so a field named
+    `metadata` would collide with both. The registered field is `attributes`;
+    the keys inside it are yours to choose.
+
+!!! note "Why the model accepts undeclared fields"
+    Upstream declares these five fields and rejects any other, so this fork
+    relaxes the model object to accept the attributes it advertises. That is the
+    one upstream contract this feature changes, and it is why the fork keeps the
+    rest of the extension untouched. The relaxation reaches generated clients
+    too: the model object in the OpenAPI document gains
+    `additionalProperties: true`.
+
+!!! warning "Upstream contract"
+    [OpenAI API Compatibility](../explanation/openai-compatibility.md) is an
+    upstream document, and it says LGOS keeps the model object's standard fields
+    unchanged and advertises discovery inside the `lgos` extension. Attributes
+    narrow that claim for this fork: the extension keeps exactly its documented
+    fields, and attributes sit beside it at the top level. Read the two documents
+    together.
 
 !!! note
     `GraphConfig` is frozen, so `attributes` cannot be reassigned after
     registration, but the mapping itself is mutable, including nested values.
     Pass it to the constructor instead of editing a registered graph's mapping in
     place.
+
+## Read Attributes
+
+The OpenAI SDK keeps fields a model object does not declare in `model_extra`, so
+a client reads an attribute from there:
+
+```python
+model = await client.models.retrieve("support-rag")
+print(model.model_extra["max_model_len"])
+```
 
 ## Enforce A Limit
 

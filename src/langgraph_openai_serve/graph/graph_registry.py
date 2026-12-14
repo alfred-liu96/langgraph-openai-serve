@@ -25,6 +25,7 @@ from langgraph_openai_serve.graph.client_settings import ClientSettings
 from langgraph_openai_serve.graph.features import GraphFeature
 from langgraph_openai_serve.graph.interrupt import RunCoordinator
 from langgraph_openai_serve.graph.request import GraphRequest
+from langgraph_openai_serve.protocol import MODEL_OBJECT_FIELDS
 
 GraphResolver = (
     CompiledStateGraph
@@ -72,6 +73,19 @@ class GraphConfig(BaseModel):
         if value is not None:
             value.json_schema()
             value.default_values()
+        return value
+
+    @field_validator("attributes")
+    @classmethod
+    def validate_attribute_keys(
+        cls,
+        value: Mapping[str, JsonValue],
+    ) -> Mapping[str, JsonValue]:
+        """Fail at registration when an attribute would overwrite a model field."""
+        if reserved := set(value) & MODEL_OBJECT_FIELDS:
+            names = ", ".join(sorted(reserved))
+            msg = f"Attributes cannot overwrite model fields: {names}"
+            raise ValueError(msg)
         return value
 
     @model_validator(mode="after")
@@ -156,6 +170,9 @@ class GraphConfig(BaseModel):
         return message
 
     model_config = ConfigDict(
+        # Attributes are published as undeclared model fields, which no schema
+        # validates, so a non-finite number must not survive registration.
+        allow_inf_nan=False,
         arbitrary_types_allowed=True,
         extra="forbid",
         frozen=True,

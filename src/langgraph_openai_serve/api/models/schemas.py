@@ -26,14 +26,15 @@ class LangGraphModelExtension(BaseModel):
     features: list[GraphFeature]
     server_tools: list[str]
     client_tools: list[str]
-    attributes: dict[str, JsonValue] | None = None
     client_settings: ModelClientSettings | None = None
 
 
 class Model(BaseModel):
     """Individual model information."""
 
-    model_config = ConfigDict(extra="forbid")
+    # A graph's attributes are advertised as top-level model fields, so this
+    # model accepts the fields it does not declare.
+    model_config = ConfigDict(extra="allow")
 
     id: str
     object: Literal["model"] = "model"

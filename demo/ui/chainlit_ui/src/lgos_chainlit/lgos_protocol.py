@@ -78,7 +78,6 @@ class LangGraphModelExtension(BaseModel):
     features: list[str]
     server_tools: list[str]
     client_tools: list[str]
-    attributes: dict[str, JsonValue] | None = None
     client_settings: Annotated[
         ModelClientSettings | None, WrapValidator(_settings_or_none)
     ] = None
