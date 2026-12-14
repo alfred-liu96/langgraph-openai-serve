@@ -51,6 +51,7 @@ def _model(
             features=sorted(graph_config.features),
             server_tools=sorted(graph_config.server_tools),
             client_tools=sorted(graph_config.client_tools),
+            attributes=dict(graph_config.attributes) or None,
             client_settings=client_settings,
         ),
     )

@@ -26,6 +26,7 @@ class LangGraphModelExtension(BaseModel):
     features: list[GraphFeature]
     server_tools: list[str]
     client_tools: list[str]
+    attributes: dict[str, JsonValue] | None = None
     client_settings: ModelClientSettings | None = None
 
 

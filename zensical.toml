@@ -68,6 +68,7 @@ nav = [
     { "Background Responses" = "how-to-guides/background-responses.md" },
     { "OpenAI-Compatible Proxies" = "how-to-guides/openai-proxies.md" },
   ]},
+  { "Model Attributes" = "fork/model-attributes.md" },
   { Reference = "reference.md" },
 ]
 

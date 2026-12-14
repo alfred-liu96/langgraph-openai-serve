@@ -10,6 +10,8 @@ from langgraph.pregel import Pregel
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
+    JsonValue,
     StringConstraints,
     field_validator,
     model_validator,
@@ -51,6 +53,7 @@ class GraphConfig(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=1),
     ]
+    attributes: Mapping[str, JsonValue] = Field(default_factory=dict)
     features: frozenset[GraphFeature] = frozenset()
     client_settings: type[ClientSettings] | None = None
     server_tools: frozenset[ToolName] = frozenset()
