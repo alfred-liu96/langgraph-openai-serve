@@ -1,13 +1,14 @@
 # syntax=docker/dockerfile:1
-ARG PYTHON_IMAGE=python:3.13-slim-trixie@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0
+ARG PYTHON_IMAGE=python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9
 FROM scratch AS lgos
 FROM ${UV_IMAGE} AS uv
 FROM ${PYTHON_IMAGE} AS base
 ARG PUID=1000
 ARG PGID=1000
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    UVICORN_HOST=0.0.0.0 LGOS_REGISTRY=lgos_api_coding_agent.registry:create_registry
+    UVICORN_HOST=0.0.0.0 LGOS_REGISTRY=lgos_api_coding_agent.registry:create_registry \
+    LGOS_APP_PACKAGE=lgos-api-coding-agent
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates curl git ripgrep \
