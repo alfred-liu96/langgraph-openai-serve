@@ -1,5 +1,6 @@
 """OpenAI-compatible error responses."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -14,6 +15,11 @@ from langgraph_openai_serve.core.logging import (
     exception_type_name,
     get_log_context,
     get_logger,
+)
+from langgraph_openai_serve.core.upstream_errors import (
+    UPSTREAM_ERROR_CLASSES,
+    classify_upstream_error,
+    upstream_log_fields,
 )
 
 logger = get_logger(__name__)
@@ -54,6 +60,7 @@ def configure_openai_error_handlers(app: FastAPI) -> None:
         ContextOverflowError,
         HTTPException,
         RequestValidationError,
+        *UPSTREAM_ERROR_CLASSES,
         Exception,
     ):
         app.add_exception_handler(exc_class, _openai_error_response)
@@ -69,6 +76,7 @@ async def _openai_error_response(  # ruff: ignore[unused-async] - Starlette runs
     exc: Exception,
 ) -> JSONResponse:
     headers = None
+    logged = False
     match exc:
         case InvalidRequestError():
             status_code = exc.status_code
@@ -94,10 +102,15 @@ async def _openai_error_response(  # ruff: ignore[unused-async] - Starlette runs
             status_code = exc.status_code
             error = ErrorObject(message=str(exc.detail), type="invalid_request_error")
             headers = exc.headers
+        case _ if (mapped := classify_upstream_error(exc)) is not None:
+            status_code, error = mapped
         case _:
             status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
             _log_server_error(request, status_code, exc)
+            logged = True
             error = ErrorObject(message="Internal server error", type="server_error")
+    if not logged:
+        _log_http_error(request, status_code, exc)
     return JSONResponse(
         status_code=status_code,
         content=openai_error_payload(error),
@@ -141,4 +154,27 @@ def _log_server_error(
             "error.type": exception_type_name(exc),
         },
         exc_info=None if reraised else exc,
+    )
+
+
+def _log_http_error(
+    request: Request,
+    status_code: int,
+    exc: BaseException,
+) -> None:
+    # A registered handler answers these, so Starlette does not re-raise them:
+    # this record is the only place their traceback is kept.
+    logger.log(
+        logging.WARNING
+        if status_code < status.HTTP_500_INTERNAL_SERVER_ERROR
+        else logging.ERROR,
+        "http.request.failed",
+        extra={
+            "http.request.method": request.method,
+            "url.path": request.url.path,
+            "http.response.status_code": status_code,
+            "error.type": exception_type_name(exc),
+            **upstream_log_fields(exc),
+        },
+        exc_info=exc,
     )

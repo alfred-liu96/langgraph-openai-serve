@@ -531,6 +531,19 @@ context window, returns HTTP 400 with `code: "context_length_exceeded"` instead,
 so OpenAI clients do not retry it. Streams and background Responses report it as
 `server_error`, like any other graph failure.
 
+A model call inside a graph fails with the provider integration's own
+exception. LGOS maps the provider-agnostic model errors of
+`langchain_core.exceptions`, and the upstream status of `openai` errors when an
+integration does not raise those, to the same OpenAI conditions: an upstream
+rejection of the request keeps its 400, 404, or 429 and returns the provider's
+`message`, `param`, and `code`. Credentials, server failures, connection
+failures, and timeouts stay opaque server errors (500, 502, or 504) with the
+message `Internal server error`, because the client can neither fix nor
+usefully retry LGOS's model configuration. Every failed request is logged once
+with `error.type` and its status, plus `upstream.status_code` and the upstream
+`param` and `code` when a model call failed; 4xx records are warnings and 5xx
+records are errors.
+
 Invalid runtime settings return HTTP 400 with
 `param: "metadata.lgos_settings"`. A proxy-stripped model
 extension does not make plain text generation invalid, but clients surface it
