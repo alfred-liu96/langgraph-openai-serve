@@ -30,6 +30,7 @@ from langgraph_openai_serve.core.errors import InvalidRequestError
 from langgraph_openai_serve.core.logging import get_logger
 from langgraph_openai_serve.graph.graph_registry import GraphRegistry
 from langgraph_openai_serve.graph.runner import TaskStream
+from langgraph_openai_serve.protocol import SETTINGS_METADATA_KEY
 
 logger = get_logger(__name__)
 
@@ -248,6 +249,12 @@ def _job(
     # check them here to reject the request instead of queuing a failing job.
     if graph_config.client_settings is not None:
         graph_config.client_settings.validate_request(graph_request)
+    elif SETTINGS_METADATA_KEY in graph_request.metadata:
+        msg = (
+            "This model does not accept runtime settings; remove "
+            f"metadata.{SETTINGS_METADATA_KEY}."
+        )
+        raise InvalidRequestError(msg, param=f"metadata.{SETTINGS_METADATA_KEY}")
     return BackgroundJob(
         request=request,
         owner_scope=owner_scope,

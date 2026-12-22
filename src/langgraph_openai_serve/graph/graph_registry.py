@@ -25,12 +25,13 @@ from langgraph_openai_serve.graph.client_settings import ClientSettings
 from langgraph_openai_serve.graph.features import GraphFeature
 from langgraph_openai_serve.graph.interrupt import RunCoordinator
 from langgraph_openai_serve.graph.request import GraphRequest
-from langgraph_openai_serve.protocol import MODEL_OBJECT_FIELDS
-
-GraphResolver = (
-    CompiledStateGraph
-    | Callable[[], CompiledStateGraph | Awaitable[CompiledStateGraph]]
+from langgraph_openai_serve.protocol import (
+    MODEL_OBJECT_FIELDS,
+    SETTINGS_METADATA_KEY,
 )
+
+AnyGraph = CompiledStateGraph[Any, Any, Any, Any]
+GraphResolver = AnyGraph | Callable[[], AnyGraph | Awaitable[AnyGraph]]
 RequestToInput = Callable[[GraphRequest, list[BaseMessage]], Any | Awaitable[Any]]
 ContextFactory = Callable[
     [GraphRequest, Any],
@@ -108,7 +109,7 @@ class GraphConfig(BaseModel):
         """Return whether this graph supports a feature."""
         return feature in self.features
 
-    async def resolve_graph(self) -> CompiledStateGraph:
+    async def resolve_graph(self) -> AnyGraph:
         """Get the graph instance, resolving callable graph factories."""
         if isinstance(self.graph, CompiledStateGraph):
             return self.graph
@@ -127,14 +128,22 @@ class GraphConfig(BaseModel):
     async def build_context(
         self,
         request: GraphRequest,
-        graph: CompiledStateGraph,
+        graph: AnyGraph,
     ) -> Any:
         """Build the LangGraph runtime context for a request."""
-        settings = (
-            self.client_settings.validate_request(request)
-            if self.client_settings is not None
-            else None
-        )
+        if self.client_settings is not None:
+            settings = self.client_settings.validate_request(request)
+        elif SETTINGS_METADATA_KEY in request.metadata:
+            msg = (
+                "This model does not accept runtime settings; remove "
+                f"metadata.{SETTINGS_METADATA_KEY}."
+            )
+            raise InvalidRequestError(
+                msg,
+                param=f"metadata.{SETTINGS_METADATA_KEY}",
+            )
+        else:
+            settings = None
         if self.context_factory is not None:
             context = await _maybe_await(self.context_factory(request, settings))
         else:
@@ -185,7 +194,7 @@ async def _maybe_await(value: Any | Awaitable[Any]) -> Any:
     return value
 
 
-def _validate_resolved_graph(graph: object, config: GraphConfig) -> CompiledStateGraph:
+def _validate_resolved_graph(graph: object, config: GraphConfig) -> AnyGraph:
     """Validate a supplied graph once, and a factory's result on every call."""
     if not isinstance(graph, CompiledStateGraph):
         msg = "Graph factories must return a compiled LangGraph StateGraph."
