@@ -69,6 +69,7 @@ nav = [
     { "OpenAI-Compatible Proxies" = "how-to-guides/openai-proxies.md" },
   ]},
   { "Model Attributes" = "fork/model-attributes.md" },
+  { "Chat Request Fields" = "fork/chat-request-fields.md" },
   { Reference = "reference.md" },
 ]
 

@@ -7,11 +7,14 @@ from langgraph_openai_serve.api.chat.schemas import (
     ChatCompletionRequest,
     ChatToolChoice,
 )
+from langgraph_openai_serve.api.chat.structured_output import ChatResponseFormat
 from langgraph_openai_serve.graph.request import (
     ClientFunctionTool,
     ClientToolChoice,
     GraphRequest,
+    JsonSchemaResponseFormat,
     NamedFunctionToolChoice,
+    ResponseFormat,
 )
 
 
@@ -38,6 +41,15 @@ def decode_chat_request(
         ),
         tool_choice=_decode_tool_choice(request.tool_choice),
         parallel_tool_calls=request.parallel_tool_calls,
+        response_format=_decode_response_format(request.response_format),
+        max_tokens=(
+            request.max_completion_tokens
+            if request.max_completion_tokens is not None
+            else request.max_tokens
+        ),
+        temperature=request.temperature,
+        top_p=request.top_p,
+        seed=request.seed,
     )
     return (
         graph_request,
@@ -51,3 +63,23 @@ def _decode_tool_choice(
     if tool_choice is None or isinstance(tool_choice, str):
         return tool_choice
     return NamedFunctionToolChoice(name=tool_choice.function.name)
+
+
+def _decode_response_format(
+    response_format: ChatResponseFormat | None,
+) -> ResponseFormat | None:
+    """Keep the requested output format without interpreting its schema."""
+    if response_format is None:
+        return None
+    schema = response_format.json_schema
+    return ResponseFormat(
+        type=response_format.type,
+        json_schema=None
+        if schema is None
+        else JsonSchemaResponseFormat(
+            name=schema.name,
+            schema=dict(schema.schema_),
+            strict=schema.strict,
+            description=schema.description,
+        ),
+    )

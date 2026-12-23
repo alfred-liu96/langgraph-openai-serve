@@ -6,6 +6,7 @@ from contextlib import aclosing
 from langchain_core.messages import AIMessage
 from openai.types.chat import ChatCompletion
 
+from langgraph_openai_serve.api.chat.finish_reason import chat_finish_reason
 from langgraph_openai_serve.api.chat.request import decode_chat_request
 from langgraph_openai_serve.api.chat.responses import (
     ChatCompletionStreamResponseBuilder,
@@ -126,7 +127,7 @@ def _final_chunks(
     if calls:
         yield response_builder.tool_calls(calls)
     yield response_builder.finish(
-        "tool_calls" if calls else "stop",
+        chat_finish_reason(message, has_tool_calls=bool(calls)),
         annotations=annotations_from_message(message),
     )
     if response_builder.include_usage and message.usage_metadata is not None:

@@ -47,10 +47,10 @@ USER_MESSAGES = [{"role": "user", "content": "Hello"}]
             id="unknown-message-field",
         ),
         pytest.param(
-            {"messages": USER_MESSAGES, "temperature": 0.2},
-            "temperature",
+            {"messages": USER_MESSAGES, "n": 2},
+            "n",
             "Extra inputs are not permitted",
-            id="generation-control",
+            id="unsupported-generation-control",
         ),
         pytest.param(
             {"messages": USER_MESSAGES, "stream_options": {"include_usage": True}},

@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from langgraph_openai_serve.api.chat.structured_output import ChatResponseFormat
 from langgraph_openai_serve.api.metadata import (
     OPENAI_METADATA_MAX_PAIRS,
     MetadataKey,
@@ -65,6 +66,9 @@ class ChatCompletionFileReference(_ChatRequestModel):
     # Declared before ``file_data`` so its validator can see the name.
     filename: str | None = None
     file_data: str | None = None
+    # Declared MIME types are passed through; the graph decides how to read them.
+    content_type: str | None = None
+    mime_type: str | None = None
 
     @field_validator("file_data")
     @classmethod
@@ -184,12 +188,27 @@ class ChatCompletionRequest(_ChatRequestModel):
         default=None,
         max_length=OPENAI_METADATA_MAX_PAIRS,
     )
+    # LGOS passes these generation controls to the graph without applying them.
+    response_format: ChatResponseFormat | None = None
+    max_tokens: int | None = Field(default=None, ge=1)
+    max_completion_tokens: int | None = Field(default=None, ge=1)
+    temperature: float | None = None
+    top_p: float | None = None
+    seed: int | None = None
 
     @model_validator(mode="after")
     def validate_stream_options(self) -> "ChatCompletionRequest":
         """Allow stream options only for streaming requests."""
         if self.stream_options is not None and not self.stream:
             msg = "stream_options may only be set when stream is true"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_max_tokens(self) -> "ChatCompletionRequest":
+        """Reject two output limits that would silently override each other."""
+        if self.max_tokens is not None and self.max_completion_tokens is not None:
+            msg = "Provide only one of max_tokens or max_completion_tokens."
             raise ValueError(msg)
         return self
 

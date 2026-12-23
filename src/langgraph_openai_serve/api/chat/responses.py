@@ -3,7 +3,6 @@
 import json
 import time
 import uuid
-from typing import Literal
 
 from langchain_core.messages import AIMessage, UsageMetadata
 from openai.types import CompletionUsage
@@ -22,6 +21,10 @@ from openai.types.chat.chat_completion_message_function_tool_call import (
 )
 from openai.types.shared import ErrorObject
 
+from langgraph_openai_serve.api.chat.finish_reason import (
+    ChatFinishReason,
+    chat_finish_reason,
+)
 from langgraph_openai_serve.api.tools import FunctionCall, encode_function_calls
 from langgraph_openai_serve.core.errors import openai_error_payload
 from langgraph_openai_serve.graph.citations import citations_from_message
@@ -55,7 +58,10 @@ def chat_completion_response(
                     annotations=annotations_from_message(message) or None,
                     tool_calls=tool_calls or None,
                 ),
-                finish_reason="tool_calls" if tool_calls else "stop",
+                finish_reason=chat_finish_reason(
+                    message,
+                    has_tool_calls=bool(tool_calls),
+                ),
             )
         ],
         usage=usage_info(message.usage_metadata),
@@ -126,7 +132,7 @@ class ChatCompletionStreamResponseBuilder:
 
     def finish(
         self,
-        finish_reason: Literal["stop", "tool_calls"],
+        finish_reason: ChatFinishReason,
         *,
         annotations: list[Annotation] | None = None,
     ) -> str:
@@ -163,7 +169,7 @@ class ChatCompletionStreamResponseBuilder:
     def _chunk(
         self,
         delta: ChoiceDelta,
-        finish_reason: Literal["stop", "tool_calls"] | None = None,
+        finish_reason: ChatFinishReason | None = None,
         annotations: list[Annotation] | None = None,
     ) -> str:
         response = ChatCompletionChunk(

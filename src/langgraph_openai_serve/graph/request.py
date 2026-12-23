@@ -40,6 +40,24 @@ ClientToolChoice: TypeAlias = (
 
 
 @dataclass(frozen=True, slots=True)
+class JsonSchemaResponseFormat:
+    """A caller-supplied JSON Schema that constrains the model's output."""
+
+    name: str
+    schema: Mapping[str, JsonValue]
+    strict: bool | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseFormat:
+    """A normalized output format: text, JSON object, or JSON schema."""
+
+    type: Literal["text", "json_object", "json_schema"]
+    json_schema: JsonSchemaResponseFormat | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GraphRequest:
     """Request data shared by protocol decoders and graph execution."""
 
@@ -51,3 +69,10 @@ class GraphRequest:
     tool_choice: ClientToolChoice | None
     parallel_tool_calls: bool | None
     server_tools: tuple[str, ...] = ()
+    # LGOS exposes these generation controls without acting on them: a graph
+    # applies whichever ones its own model configuration supports.
+    response_format: ResponseFormat | None = None
+    max_tokens: int | None = None
+    temperature: float | None = None
+    top_p: float | None = None
+    seed: int | None = None
